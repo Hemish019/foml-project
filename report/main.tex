@@ -1,0 +1,147 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{cite}
+\usepackage{url}
+\usepackage{booktabs}
+
+\title{Parameter-Efficient Fine-Tuning of TinyLlama for Customer Support Response Generation}
+\author{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This project explores adapting TinyLlama-1.1B-Chat to customer support response generation using a 4-bit quantized base model and low-rank adapters. The experiment uses 1,000 instruction-response pairs from the Bitext customer support dataset, split into 800 training and 200 validation examples. Over one epoch and 50 optimization steps, the reported validation loss fell from 1.5904 at step 10 to 0.9490 at step 50. Evaluation on ten validation prompts produced ROUGE-1 of 0.2258, ROUGE-2 of 0.1194, ROUGE-L of 0.1567, and BLEU of 0.0025. These results show a decrease in loss during this run. A comparison with the base model and a larger evaluation set are needed to establish the effect on response quality.
+\end{abstract}
+
+\begin{IEEEkeywords}
+language models, customer support, TinyLlama, LoRA, quantization, response generation
+\end{IEEEkeywords}
+
+\section{Introduction}
+Customer support assistants need to respond to requests using clear and relevant language. A pretrained chat model can generate text immediately, but its responses may benefit from examples reflecting the style and scope of a particular support domain. This project investigates a compact model and a parameter-efficient training procedure suitable for an initial Colab experiment.
+
+TinyLlama is a 1.1-billion-parameter language model built on the Llama architecture \cite{tinyllama}. Low-Rank Adaptation (LoRA) introduces trainable low-rank matrices while keeping the pretrained weights frozen \cite{lora}. Quantized fine-tuning further reduces the memory required to store the base weights \cite{qlora}. We use these ideas to train adapters for support responses and examine the resulting loss and text overlap.
+
+\section{Problem Statement}
+The objective is to adapt a chat model to produce a response given a customer support instruction. The experiment asks whether the model can learn from paired examples under a limited training budget. We monitor held-out loss and compare generated responses with reference text. The present run has no evaluation of the unadapted model, so it cannot establish how much fine-tuning improves response quality.
+
+\section{Dataset}
+The Bitext Customer Support LLM Chatbot Training Dataset contains 26,872 English question-answer pairs with category and intent labels \cite{bitext}. The dataset card describes a hybrid synthetic generation process. The downloaded CSV includes the fields \texttt{flags}, \texttt{instruction}, \texttt{category}, \texttt{intent}, and \texttt{response}.
+
+The script selects the first 1,000 rows and uses an 80/20 random split with seed 42. Table~\ref{tab:split} gives the resulting counts. Selecting the first rows may affect intent coverage. The split does not establish performance on real customer conversations.
+
+\begin{table}[t]
+\caption{Experiment data split}
+\label{tab:split}
+\centering
+\begin{tabular}{lrr}
+\toprule
+Split & Examples & Share \\
+\midrule
+Training & 800 & 80\% \\
+Validation & 200 & 20\% \\
+Total & 1,000 & 100\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Methodology}
+Each instruction-response pair is formatted with system, user, and assistant markers. The tokenizer pads or truncates sequences to 256 tokens. The causal language modeling labels use the input token IDs, with padding positions masked from the loss. The current implementation also includes prompt tokens in the loss.
+
+The script loads TinyLlama with 4-bit NF4 quantization and double quantization. LoRA adapters target the query and value projections (\texttt{q\_proj} and \texttt{v\_proj}). For a weight matrix $W$, LoRA represents the update as
+\begin{equation}
+ W' = W + \frac{\alpha}{r}BA,
+\end{equation}
+where $A$ and $B$ are trainable low-rank matrices, $r$ is the rank, and $\alpha$ controls scaling \cite{lora}.
+
+\begin{table}[t]
+\caption{Training settings in the script}
+\label{tab:config}
+\centering
+\begin{tabular}{ll}
+\toprule
+Setting & Value \\
+\midrule
+Base model & TinyLlama-1.1B-Chat-v1.0 \\
+Quantization & 4-bit NF4, double quantization \\
+LoRA rank / alpha & 8 / 16 \\
+LoRA dropout & 0.05 \\
+Learning rate & $2\times 10^{-4}$ \\
+Batch size / accumulation & 4 / 4 \\
+Epochs & 1 \\
+Maximum sequence length & 256 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The Hugging Face Trainer performs optimization and evaluates validation loss every ten steps. Training loss is logged every five steps. After training, the script generates up to 50 new tokens for each of the first ten validation instructions and computes ROUGE and BLEU against their reference responses \cite{rouge,bleu}.
+
+\section{Results}
+The Colab progress display reports 50 optimization steps in one epoch, with a training duration of approximately three minutes. The run reports 1,126,400 trainable parameters out of 1,101,174,784 total parameters, or 0.1023\%. Hardware details and peak memory were not recorded in the supplied output.
+
+Table~\ref{tab:loss} transcribes the five displayed loss checkpoints. Training loss decreased from 1.708874 at step 10 to 0.953499 at step 50. Validation loss decreased from 1.590353 to 0.949030, a relative decrease of 40.3\% across these checkpoints. Figure~\ref{fig:loss} plots the same values.
+
+\begin{table}[t]
+\caption{Logged loss checkpoints}
+\label{tab:loss}
+\centering
+\begin{tabular}{rrr}
+\toprule
+Step & Training & Validation \\
+\midrule
+10 & 1.708874 & 1.590353 \\
+20 & 1.390892 & 1.321460 \\
+30 & 1.158831 & 1.113309 \\
+40 & 1.016328 & 0.988176 \\
+50 & 0.953499 & 0.949030 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/loss.pdf}
+\caption{Training and validation loss at the five reported checkpoints. Lines connect the tabulated values.}
+\label{fig:loss}
+\end{figure}
+
+\begin{table}[t]
+\caption{Generation metrics on ten validation prompts}
+\label{tab:metrics}
+\centering
+\begin{tabular}{lr}
+\toprule
+Metric & Score \\
+\midrule
+ROUGE-1 & 0.2258 \\
+ROUGE-2 & 0.1194 \\
+ROUGE-L & 0.1567 \\
+BLEU & 0.0025 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The ROUGE scores measure overlap with reference text at the unigram, bigram, and longest common subsequence levels. The script reports BLEU on a 0--1 scale. Its low value indicates little matching n-gram precision under this evaluation. Table~\ref{tab:metrics} summarizes the reported scores.
+
+\section{Discussion}
+The decrease in validation loss alongside training loss is consistent with learning the patterns in this split during the observed epoch. It does not demonstrate that the model answers customer questions correctly. The loss includes prompt tokens, and the generation metrics cover only ten prompts. Different valid responses can share few words with a single reference.
+
+The script formats training prompts with a system message but omits that message during generation. The generated outputs may therefore reflect a formatting difference. The Colab output also shows a warning that \texttt{max\_new\_tokens} takes precedence over \texttt{max\_length}. The run completed despite that warning.
+
+\section{Future Work}
+A stronger experiment would score the base and adapted models on identical prompts with the same decoding settings. Evaluation should cover the full validation split and an independent test set. Human review can assess correctness, helpfulness, and policy adherence. Further work can examine intent coverage, duplicate examples across splits, response-only loss masking, and the effect of adapter rank. Saving the adapter, tokenizer, environment versions, and complete logs would support replication.
+
+\section{Conclusion}
+The experiment completed one epoch of quantized LoRA fine-tuning on 800 support examples. Validation loss decreased across the reported checkpoints, while overlap scores on ten generated replies remained limited. The next step is a controlled comparison with the base model and broader review of response quality.
+
+\begin{thebibliography}{00}
+\bibitem{tinyllama} P. Zhang et al., \textit{TinyLlama: An Open-Source Small Language Model}, arXiv:2401.02385, 2024. [Online]. Available: \url{https://arxiv.org/abs/2401.02385}
+\bibitem{lora} E. J. Hu et al., \textit{LoRA: Low-Rank Adaptation of Large Language Models}, arXiv:2106.09685, 2021. [Online]. Available: \url{https://arxiv.org/abs/2106.09685}
+\bibitem{qlora} T. Dettmers et al., \textit{QLoRA: Efficient Finetuning of Quantized LLMs}, in Advances in Neural Information Processing Systems, 2023. [Online]. Available: \url{https://arxiv.org/abs/2305.14314}
+\bibitem{bitext} Bitext, \textit{Bitext Customer Support LLM Chatbot Training Dataset}, Hugging Face Datasets. [Online]. Available: \url{https://huggingface.co/datasets/bitext/Bitext-customer-support-llm-chatbot-training-dataset}
+\bibitem{rouge} C.-Y. Lin, \textit{ROUGE: A Package for Automatic Evaluation of Summaries}, in Text Summarization Branches Out, 2004, pp. 74--81. [Online]. Available: \url{https://aclanthology.org/W04-1013/}
+\bibitem{bleu} K. Papineni, S. Roukos, T. Ward, and W.-J. Zhu, \textit{BLEU: A Method for Automatic Evaluation of Machine Translation}, in Proc. 40th Annual Meeting of the Association for Computational Linguistics, 2002, pp. 311--318.
+\end{thebibliography}
+\end{document}

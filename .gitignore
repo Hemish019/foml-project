@@ -1,0 +1,12 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.report-build/
+.presentation-build/
+runs/
+results/base.json
+results/lora.json
+results/comparison.csv
+loss_curve.png
